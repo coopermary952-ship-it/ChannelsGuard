@@ -12,6 +12,20 @@ android {
         targetSdk 34
         versionCode 13
         versionName "2.11"
+
+        // 每次编译自动带上构建时间与构建号。
+        // 原因：本项目长期「原地修复」同一版本号（一直是 2.11），
+        // 光看 versionName 用户无法判断自己装的是不是最新那次修复 ——
+        // 构建时间让人一眼看出来，也便于对照 GitHub Release 的资产更新时间。
+        def now = new Date()
+        def buildTime = now.format("yyyy-MM-dd HH:mm", TimeZone.getTimeZone("Asia/Shanghai"))
+        def buildId = now.format("MMdd-HHmm", TimeZone.getTimeZone("Asia/Shanghai"))
+        buildConfigField "String", "BUILD_TIME", "\"${buildTime}\""
+        buildConfigField "String", "BUILD_ID", "\"${buildId}\""
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     signingConfigs {

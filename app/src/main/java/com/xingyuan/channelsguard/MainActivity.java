@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
 
     private SharedPreferences prefs;
     private TextView statusView;
+    private TextView versionView;
     private TextView statsView;
     private TextView debugView;
     private TextView rawLogView;
@@ -89,6 +90,13 @@ public class MainActivity extends Activity {
         title.setTextColor(Color.BLACK);
         title.setGravity(Gravity.CENTER);
         root.addView(title);
+
+        versionView = new TextView(this);
+        versionView.setTextSize(12);
+        versionView.setTextColor(Color.GRAY);
+        versionView.setGravity(Gravity.CENTER);
+        versionView.setText("版本 " + appVersionName() + "  ·  构建 " + BuildConfig.BUILD_ID);
+        root.addView(versionView);
 
         statusView = new TextView(this);
         statusView.setTextSize(15);
@@ -756,7 +764,9 @@ public class MainActivity extends Activity {
         sb.append("===== ChannelsGuard 诊断包 =====\n");
         sb.append("时间: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                 .format(new Date())).append("\n");
-        sb.append("版本: ").append(appVersionName()).append("\n");
+        sb.append("版本: ").append(appVersionName())
+                .append("  构建: ").append(BuildConfig.BUILD_TIME)
+                .append(" (").append(BuildConfig.BUILD_ID).append(")\n");
         sb.append("服务状态: ").append(isServiceRunning() ? "运行中" : "未开启").append("\n");
         sb.append("模式: ").append(prefs.getString(GuardService.KEY_MODE, "strict")).append("\n");
         sb.append("灵敏度: ").append(prefs.getInt(GuardService.KEY_SENSITIVITY, 2)).append("\n");
