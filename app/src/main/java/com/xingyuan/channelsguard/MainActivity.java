@@ -49,7 +49,6 @@ public class MainActivity extends Activity {
     private TextView versionView;
     private TextView statsView;
     private TextView debugView;
-    private TextView rawLogView;
     private TextView lockInfoView;
     private RadioGroup modeGroup;
     private RadioButton rbStrict;
@@ -239,14 +238,20 @@ public class MainActivity extends Activity {
         root.addView(sensLabel);
 
         sensGroup = new RadioGroup(this);
-        sensGroup.setOrientation(RadioGroup.HORIZONTAL);
+        // 竖排：三个带文字的 RadioButton 横排在窄屏上会互相挤压，
+        // 第三个可能被挤出可点区域 —— 表现为「点了没反应」。
+        sensGroup.setOrientation(RadioGroup.VERTICAL);
         int[] sensOpts = {1, 2, 4};
-        String[] sensTexts = {"1 次最猛", "2 次推荐", "4 次宽松"};
+        String[] sensTexts = {"1 次最猛（滑一次就退）", "2 次推荐", "4 次宽松"};
         for (int i = 0; i < sensOpts.length; i++) {
             RadioButton rb = new RadioButton(this);
             rb.setText(sensTexts[i]);
             rb.setId(3000 + sensOpts[i]);
             rb.setTag(sensOpts[i]);
+            // 每个按钮自己处理点击：RadioGroup 的回调只在「选中项变化」时触发，
+            // 点已经选中的那个等于没触发，用户会以为设置没生效。
+            final int value = sensOpts[i];
+            rb.setOnClickListener(v -> saveSensitivity(value, rb));
             sensGroup.addView(rb);
         }
         root.addView(sensGroup);
@@ -256,10 +261,9 @@ public class MainActivity extends Activity {
         sensMax.setOnClickListener(v -> {
             RadioButton rb = sensGroup.findViewById(3001); // 1 次
             if (rb != null) {
-                rb.setChecked(true); // 触发 listener 保存
+                rb.setChecked(true);
             }
-            prefs.edit().putInt(GuardService.KEY_SENSITIVITY, 1).apply();
-            Toast.makeText(this, "已设为 1 次触发，立即生效", Toast.LENGTH_SHORT).show();
+            saveSensitivity(1, rb);
         });
         root.addView(sensMax);
 
@@ -285,20 +289,6 @@ public class MainActivity extends Activity {
         copyLog.setText("复制调试日志");
         copyLog.setOnClickListener(v -> copyDebugLog());
         root.addView(copyLog);
-
-        TextView rawLabel = sectionLabel("原始事件日志（微信更新后失效时，把这个发出去）");
-        root.addView(rawLabel);
-
-        rawLogView = new TextView(this);
-        rawLogView.setTextSize(11);
-        rawLogView.setTextColor(Color.rgb(0x55, 0x55, 0x55));
-        rawLogView.setTypeface(Typeface.MONOSPACE);
-        root.addView(rawLogView);
-
-        Button copyRaw = new Button(this);
-        copyRaw.setText("复制原始日志");
-        copyRaw.setOnClickListener(v -> copyRawLog());
-        root.addView(copyRaw);
 
         Button copyBundle = new Button(this);
         copyBundle.setText("📋 一键复制诊断包（两个日志 + 状态）");
@@ -448,8 +438,11 @@ public class MainActivity extends Activity {
 
         sensGroup.setOnCheckedChangeListener((group, checkedId) -> {
             RadioButton rb = group.findViewById(checkedId);
-            if (rb != null) {
-                prefs.edit().putInt(GuardService.KEY_SENSITIVITY, (int) rb.getTag()).apply();
+            if (rb != null && rb.isChecked()) {
+                Object t = rb.getTag();
+                if (t instanceof Integer) {
+                    saveSensitivity((Integer) t, rb);
+                }
             }
         });
 
@@ -461,7 +454,6 @@ public class MainActivity extends Activity {
         refreshStatus();
         refreshStats();
         refreshDebugLog();
-        refreshRawLog();
         refreshBatteryStatus();
         refreshLockCard();
         updateVisibility();
@@ -471,6 +463,71 @@ public class MainActivity extends Activity {
         String mode = prefs.getString(GuardService.KEY_MODE, GuardService.MODE_STRICT);
         long until = prefs.getLong(KEY_LOCK_UNTIL, 0);
         return GuardService.MODE_STRICT.equals(mode) && until > System.currentTimeMillis();
+    }
+
+    /**
+     * 保存拦截灵敏度，并立即回读校验。
+     * 回读是为了把「以为存了其实没存」的情况当场暴露出来，
+     * 而不是让用户刷了半天才发现设置没生效。
+     */
+    /** 取当前安装的版本名。 */
+    private String appVersionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "未知";
+        }
+    }
+
+    /** 把原始日志 + 调试日志 + 关键状态打包成一段文本，一次性发出去即可定位问题。 */
+    private void copyDiagnosticBundle() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("===== ChannelsGuard 诊断包 =====\n");
+        sb.append("时间: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .format(new Date())).append("\n");
+        sb.append("版本: ").append(appVersionName())
+                .append("  构建: ").append(BuildConfig.BUILD_TIME)
+                .append(" (").append(BuildConfig.BUILD_ID).append(")\n");
+        sb.append("服务状态: ").append(isServiceRunning() ? "运行中" : "未开启").append("\n");
+        sb.append("模式: ").append(prefs.getString(GuardService.KEY_MODE, "strict")).append("\n");
+        sb.append("灵敏度: ").append(prefs.getInt(GuardService.KEY_SENSITIVITY, 2)).append("\n");
+        sb.append("电池白名单: ").append(isIgnoringBatteryOptimization() ? "已加入" : "未加入").append("\n");
+        sb.append("上次拦截: ").append(prefs.getLong(GuardService.KEY_LAST_BLOCK_AT, 0)).append("\n");
+        sb.append("上次停止: ").append(prefs.getLong(GuardService.KEY_LAST_STOPPED, 0)).append("\n");
+        sb.append("\n----- 原始事件日志（最近）-----\n");
+        sb.append(prefs.getString(GuardService.KEY_RAW_LOG, "（空）"));
+        sb.append("\n----- 调试日志（最近）-----\n");
+        sb.append(prefs.getString(GuardService.KEY_DEBUG_LOG, "（空）"));
+        sb.append("\n===== 诊断包结束 =====");
+
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null) {
+            Toast.makeText(this, "无法访问剪贴板", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        cm.setPrimaryClip(ClipData.newPlainText("ChannelsGuard-diagnostic", sb.toString()));
+        Toast.makeText(this, "诊断包已复制，直接粘贴发给我即可", Toast.LENGTH_LONG).show();
+    }
+
+    private boolean isServiceRunning() {
+        String enabled = Settings.Secure.getString(getContentResolver(),
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        return enabled != null && enabled.contains(getPackageName());
+    }
+
+    private void saveSensitivity(int value, RadioButton rb) {
+        prefs.edit().putInt(GuardService.KEY_SENSITIVITY, value).apply();
+        int saved = prefs.getInt(GuardService.KEY_SENSITIVITY, -1);
+        String msg;
+        if (saved == value) {
+            msg = "已保存：滑动 " + value + " 次触发退出（已生效）";
+        } else {
+            msg = "保存异常（读回 " + saved + "），请重试";
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        if (rb != null) {
+            rb.setChecked(true);
+        }
     }
 
     private void saveMode(String mode) {
@@ -734,87 +791,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 界面只显示最近若干行，完整内容用「一键复制诊断包」导出，避免界面被日志撑长。 */
     private void refreshDebugLog() {
         String log = prefs.getString(GuardService.KEY_DEBUG_LOG, "");
-        debugView.setText(log.isEmpty() ? "（暂无记录）" : log.trim());
-    }
-
-    /** 原始日志只显示最近若干行，全部内容通过复制按钮取。 */
-    private void refreshRawLog() {
-        String log = prefs.getString(GuardService.KEY_RAW_LOG, "");
         if (log.isEmpty()) {
-            rawLogView.setText("（暂无记录）");
+            debugView.setText("（暂无记录）");
             return;
         }
         String[] lines = log.trim().split("\n");
-        int show = Math.min(lines.length, 12);
+        int show = Math.min(lines.length, 8);
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < show; i++) {
             sb.append(lines[i]).append("\n");
         }
         if (lines.length > show) {
-            sb.append("… 共 ").append(lines.length).append(" 行，点下方按钮复制全部");
+            sb.append("… 共 ").append(lines.length).append(" 行，点下方按钮导出全部");
         }
-        rawLogView.setText(sb.toString().trim());
+        debugView.setText(sb.toString().trim());
     }
 
-    /** 把原始日志 + 调试日志 + 关键状态打包成一段文本，一次性发出去即可定位问题。 */
-    private void copyDiagnosticBundle() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("===== ChannelsGuard 诊断包 =====\n");
-        sb.append("时间: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-                .format(new Date())).append("\n");
-        sb.append("版本: ").append(appVersionName())
-                .append("  构建: ").append(BuildConfig.BUILD_TIME)
-                .append(" (").append(BuildConfig.BUILD_ID).append(")\n");
-        sb.append("服务状态: ").append(isServiceRunning() ? "运行中" : "未开启").append("\n");
-        sb.append("模式: ").append(prefs.getString(GuardService.KEY_MODE, "strict")).append("\n");
-        sb.append("灵敏度: ").append(prefs.getInt(GuardService.KEY_SENSITIVITY, 2)).append("\n");
-        sb.append("电池白名单: ").append(isIgnoringBatteryOptimization() ? "已加入" : "未加入").append("\n");
-        sb.append("上次拦截: ").append(prefs.getLong(GuardService.KEY_LAST_BLOCK_AT, 0)).append("\n");
-        sb.append("上次停止: ").append(prefs.getLong(GuardService.KEY_LAST_STOPPED, 0)).append("\n");
-        sb.append("\n----- 原始事件日志（最近）-----\n");
-        sb.append(prefs.getString(GuardService.KEY_RAW_LOG, "（空）"));
-        sb.append("\n----- 调试日志（最近）-----\n");
-        sb.append(prefs.getString(GuardService.KEY_DEBUG_LOG, "（空）"));
-        sb.append("\n===== 诊断包结束 =====");
-
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null) {
-            Toast.makeText(this, "无法访问剪贴板", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        cm.setPrimaryClip(ClipData.newPlainText("ChannelsGuard-diagnostic", sb.toString()));
-        Toast.makeText(this, "诊断包已复制，直接粘贴发给我即可", Toast.LENGTH_LONG).show();
-    }
-
-    /** 取当前安装的版本名（不依赖 BuildConfig，AGP 9 默认不生成它）。 */
-    private String appVersionName() {
-        try {
-            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Throwable t) {
-            return "未知";
-        }
-    }
-
-    private boolean isServiceRunning() {
-        String enabled = Settings.Secure.getString(getContentResolver(),
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        return enabled != null && enabled.contains(getPackageName());
-    }
-
-    private void copyRawLog() {
-        String log = prefs.getString(GuardService.KEY_RAW_LOG, "");
-        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null) {
-            Toast.makeText(this, "无法访问剪贴板", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        cm.setPrimaryClip(ClipData.newPlainText("ChannelsGuard-raw-log",
-                log.isEmpty() ? "（暂无记录）" : log.trim()));
-        Toast.makeText(this, "原始日志已复制", Toast.LENGTH_SHORT).show();
-    }
-
+    /** 原始日志只显示最近若干行，全部内容通过复制按钮取。 */
     private void copyDebugLog() {
         String log = prefs.getString(GuardService.KEY_DEBUG_LOG, "");
         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);

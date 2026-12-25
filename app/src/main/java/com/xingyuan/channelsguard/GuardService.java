@@ -78,7 +78,7 @@ public class GuardService extends AccessibilityService {
     private static final long BLOCK_DEBOUNCE_MS = 1200;    // 两次拦截的最小间隔
     private static final long BACK_RETRY_DELAY_MS = 600;   // 返回补发的等待时间
     private static final long WARN_BEFORE_MS = 60_000;
-    private static final int DEBUG_LOG_MAX = 60;
+    private static final int DEBUG_LOG_MAX = 30;
     private static final int RAW_LOG_MAX = 60;
 
     /**
