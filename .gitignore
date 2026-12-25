@@ -10,5 +10,8 @@ local.properties
 # 编译产物（APK 通过 GitHub Release 分发，不进仓库）
 dist/
 
+# 注意：apk/ 目录是有意提交到仓库的 —— 放当前可直接下载的最新版，
+# 便于在仓库页面直接下载，不必先去 Releases 页。
+
 # macOS
 .DS_Store
